@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "project": "velorra",
+  "platforms": [
+    "macos"
+  ],
+  "groups": [],
+  "signing": "No signing required for these checks.",
+  "checks": [
+    {
+      "name": "compile-macos",
+      "platform": "macos",
+      "level": "compile",
+      "toolchains": {
+        "xcode": "26",
+        "rust": "1.100.1"
+      },
+      "setup": "rustc -V",
+      "command": "cargo build --locked"
+    }
+  ]
+}
