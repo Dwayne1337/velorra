@@ -2,7 +2,8 @@
   "schema": 1,
   "project": "velorra",
   "platforms": [
-    "macos"
+    "macos",
+    "linux"
   ],
   "groups": [],
   "signing": "No signing required for these checks.",
@@ -17,6 +18,15 @@
       },
       "setup": "rustc -V",
       "command": "cargo build --locked"
+    },
+    {
+      "name": "test-selection-linux",
+      "platform": "linux",
+      "level": "runtime",
+      "toolchains": {
+        "rust": "1.100.1"
+      },
+      "command": "mkdir -p target && rustc --edition 2024 --test src/text_boundaries.rs -o \"target/selection-tests\" && \"target/selection-tests\""
     }
   ]
 }

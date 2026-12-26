@@ -155,17 +155,11 @@ impl TextArea {
             self.selection.end
         }
     }
-    fn floor(&self, mut i: usize) -> usize {
-        i = i.min(self.value.len());
-        while !self.value.is_char_boundary(i) {
-            i -= 1;
-        }
-        i
+    fn floor(&self, i: usize) -> usize {
+        self.value.floor_char_boundary(i)
     }
     fn clamp_range(&self, range: Range<usize>) -> Range<usize> {
-        let a = self.floor(range.start);
-        let b = self.floor(range.end);
-        a.min(b)..a.max(b)
+        crate::text_boundaries::clamp_range(&self.value, range)
     }
     fn snapshot(&self) -> Snapshot {
         Snapshot {
@@ -500,7 +494,7 @@ impl TextArea {
         cx.notify();
     }
     fn utf16(&self, byte: usize) -> usize {
-        self.value[..self.floor(byte)].encode_utf16().count()
+        crate::text_boundaries::offset_to_utf16(&self.value, byte)
     }
     fn bytes(&self, range: Range<usize>) -> Range<usize> {
         let a = offset_from_utf16(&self.value, range.start);

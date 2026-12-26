@@ -263,25 +263,16 @@ impl TextInput {
     }
 
     fn sync_cursor(&mut self) {
-        let len = self.value.len();
-        let start = self.floor_char_boundary(self.selected_range.start.min(len));
-        let end = self.floor_char_boundary(self.selected_range.end.min(len));
-        self.selected_range = start.min(end)..start.max(end);
+        self.selected_range = self.clamped_range(self.selected_range.clone());
         self.cursor = self.cursor_offset();
     }
 
-    fn floor_char_boundary(&self, mut index: usize) -> usize {
-        index = index.min(self.value.len());
-        while index > 0 && !self.value.is_char_boundary(index) {
-            index -= 1;
-        }
-        index
+    fn floor_char_boundary(&self, index: usize) -> usize {
+        self.value.floor_char_boundary(index)
     }
 
     fn clamped_range(&self, range: Range<usize>) -> Range<usize> {
-        let a = self.floor_char_boundary(range.start);
-        let b = self.floor_char_boundary(range.end);
-        a.min(b)..a.max(b)
+        crate::text_boundaries::clamp_range(&self.value, range)
     }
 
     fn push_undo(&mut self) {
@@ -510,8 +501,7 @@ impl TextInput {
     }
 
     fn offset_to_utf16(&self, offset: usize) -> usize {
-        let offset = self.floor_char_boundary(offset);
-        self.value[..offset].encode_utf16().count()
+        crate::text_boundaries::offset_to_utf16(&self.value, offset)
     }
 
     fn range_to_utf16(&self, range: &Range<usize>) -> Range<usize> {

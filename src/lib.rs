@@ -28,6 +28,7 @@ pub mod slider;
 pub mod surface;
 pub mod tabs;
 pub mod text_area;
+mod text_boundaries;
 mod text_editing;
 pub mod text_input;
 pub mod theme;
