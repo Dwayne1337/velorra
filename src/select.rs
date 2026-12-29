@@ -58,7 +58,6 @@ pub struct SelectState<T: Clone + PartialEq + 'static> {
     selected_index: Option<usize>,
     highlighted_index: Option<usize>,
     open: bool,
-    searchable: bool,
     search_input: Option<Entity<TextInput>>,
     query: String,
     focus_handle: FocusHandle,
@@ -73,7 +72,6 @@ impl<T: Clone + PartialEq + 'static> SelectState<T> {
             selected_index: None,
             highlighted_index: None,
             open: false,
-            searchable: false,
             search_input: None,
             query: String::new(),
             focus_handle: cx.focus_handle(),
@@ -88,19 +86,28 @@ impl<T: Clone + PartialEq + 'static> SelectState<T> {
     }
 
     pub fn searchable(mut self, searchable: bool, cx: &mut Context<Self>) -> Self {
-        self.searchable = searchable;
-        if searchable && self.search_input.is_none() {
+        if !searchable {
+            self.search_input = None;
+            self.query.clear();
+        } else if self.search_input.is_none() {
             let parent = cx.entity().downgrade();
+            let submit = parent.clone();
             let input = cx.new(move |cx| {
                 TextInput::new("Filter options...", cx)
                     .with_icon("icons/search.svg")
                     .size(Size::Sm)
                     .on_change(move |text, _, cx| {
-                        let q = text.to_string();
                         let _ = parent.update(cx, |state, cx| {
-                            state.query = q;
-                            state.highlighted_index = state.filtered_indices().first().copied();
+                            text.clone_into(&mut state.query);
+                            state.highlighted_index = state.preferred_highlight(None);
                             cx.notify();
+                        });
+                    })
+                    .on_submit(move |_, window, cx| {
+                        let _ = submit.update(cx, |state, cx| {
+                            if state.open {
+                                state.select_highlighted(window, cx);
+                            }
                         });
                     })
             });
@@ -123,11 +130,15 @@ impl<T: Clone + PartialEq + 'static> SelectState<T> {
     }
 
     pub fn set_options(&mut self, options: Vec<SelectOption<T>>, cx: &mut Context<Self>) {
-        let prev = self.selected_value().cloned();
-        self.options = options;
-        self.selected_index = prev
-            .as_ref()
-            .and_then(|val| self.options.iter().position(|o| &o.value == val));
+        let previous = std::mem::replace(&mut self.options, options);
+        self.selected_index = self
+            .selected_index
+            .and_then(|i| previous.get(i))
+            .and_then(|selected| self.options.iter().position(|o| o.value == selected.value));
+        if self.open {
+            let highlighted = self.highlighted_index.and_then(|i| previous.get(i));
+            self.highlighted_index = self.preferred_highlight(highlighted);
+        }
         cx.notify();
     }
 
@@ -145,11 +156,27 @@ impl<T: Clone + PartialEq + 'static> SelectState<T> {
     }
 
     pub fn filtered_indices(&self) -> Vec<usize> {
+        self.matches().collect()
+    }
+
+    fn enabled_matches(&self) -> impl Iterator<Item = usize> + '_ {
+        self.matches().filter(|&i| !self.options[i].disabled)
+    }
+
+    fn preferred_highlight(&self, previous: Option<&SelectOption<T>>) -> Option<usize> {
+        let mut matches = self.enabled_matches().peekable();
+        let first = matches.peek().copied();
+        previous
+            .and_then(|old| matches.find(|&i| self.options[i].value == old.value))
+            .or(first)
+    }
+
+    fn matches(&self) -> impl Iterator<Item = usize> + '_ {
         let q = self.query.trim().to_lowercase();
         self.options
             .iter()
             .enumerate()
-            .filter(|(_, opt)| {
+            .filter(move |(_, opt)| {
                 if q.is_empty() {
                     true
                 } else {
@@ -161,7 +188,6 @@ impl<T: Clone + PartialEq + 'static> SelectState<T> {
                 }
             })
             .map(|(i, _)| i)
-            .collect()
     }
 
     pub fn open_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -176,7 +202,8 @@ impl<T: Clone + PartialEq + 'static> SelectState<T> {
         }
         self.highlighted_index = self
             .selected_index
-            .or_else(|| self.filtered_indices().into_iter().find(|&i| !self.options[i].disabled));
+            .filter(|&i| !self.options[i].disabled)
+            .or_else(|| self.options.iter().position(|option| !option.disabled));
         cx.notify();
     }
 
@@ -197,11 +224,7 @@ impl<T: Clone + PartialEq + 'static> SelectState<T> {
     }
 
     pub fn move_highlight(&mut self, delta: isize, cx: &mut Context<Self>) {
-        let visible: Vec<usize> = self
-            .filtered_indices()
-            .into_iter()
-            .filter(|&i| !self.options[i].disabled)
-            .collect();
+        let visible: Vec<usize> = self.enabled_matches().collect();
         if visible.is_empty() {
             self.highlighted_index = None;
             return;
@@ -245,6 +268,12 @@ impl<T: Clone + PartialEq + 'static> SelectState<T> {
         }
     }
 
+    fn select_highlighted(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(idx) = self.highlighted_index {
+            self.select_index(idx, window, cx);
+        }
+    }
+
     pub fn handle_key_down(
         &mut self,
         event: &KeyDownEvent,
@@ -258,38 +287,18 @@ impl<T: Clone + PartialEq + 'static> SelectState<T> {
                     cx.stop_propagation();
                 }
             }
-            "down" => {
+            key @ ("down" | "up") => {
                 if !self.open {
                     self.open_menu(window, cx);
                 } else {
-                    self.move_highlight(1, cx);
+                    self.move_highlight(if key == "down" { 1 } else { -1 }, cx);
                 }
                 cx.stop_propagation();
             }
-            "up" => {
-                if !self.open {
-                    self.open_menu(window, cx);
-                } else {
-                    self.move_highlight(-1, cx);
-                }
-                cx.stop_propagation();
-            }
-            "enter" => {
+            "space" if self.search_input.is_some() => {}
+            "enter" | "space" => {
                 if self.open {
-                    if let Some(idx) = self.highlighted_index {
-                        self.select_index(idx, window, cx);
-                    }
-                    cx.stop_propagation();
-                } else {
-                    self.open_menu(window, cx);
-                    cx.stop_propagation();
-                }
-            }
-            "space" if !self.searchable => {
-                if self.open {
-                    if let Some(idx) = self.highlighted_index {
-                        self.select_index(idx, window, cx);
-                    }
+                    self.select_highlighted(window, cx);
                 } else {
                     self.open_menu(window, cx);
                 }
@@ -371,7 +380,7 @@ impl<T: Clone + PartialEq + 'static> RenderOnce for Select<T> {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let p = self.palette.unwrap_or_else(|| active_palette(cx));
         let state = self.state.clone();
-        let (is_open, label, has_selection, focus_handle, filtered, selected_idx, highlighted_idx, search_input) = {
+        let (is_open, label, has_selection, focus_handle, selected_idx, highlighted_idx, search_input) = {
             let s = state.read(cx);
             let sel = s.selected_option();
             (
@@ -380,7 +389,6 @@ impl<T: Clone + PartialEq + 'static> RenderOnce for Select<T> {
                     .unwrap_or_else(|| self.placeholder.clone()),
                 sel.is_some(),
                 s.focus_handle.clone(),
-                s.filtered_indices(),
                 s.selected_index,
                 s.highlighted_index,
                 s.search_input.clone(),
@@ -460,9 +468,8 @@ impl<T: Clone + PartialEq + 'static> RenderOnce for Select<T> {
                 let state_menu_key = state.clone();
                 let options_snapshot: Vec<(usize, SelectOption<T>)> = {
                     let s = state.read(cx);
-                    filtered
-                        .into_iter()
-                        .filter_map(|i| s.options.get(i).cloned().map(|o| (i, o)))
+                    s.matches()
+                        .map(|i| (i, s.options[i].clone()))
                         .collect()
                 };
                 let is_empty = options_snapshot.is_empty();
@@ -622,5 +629,90 @@ impl<T: Clone + PartialEq + 'static> RenderOnce for Select<T> {
                     .with_priority(3),
                 )
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::EntityInputHandler;
+
+    #[gpui::test]
+    async fn disabling_search_restores_trigger_focus(cx: &mut gpui::TestAppContext) {
+        let (_, cx) = cx.add_window_view(|_, cx| TextInput::new("", cx));
+        cx.update(|window, cx| {
+            let select = cx.new(|cx| {
+                SelectState::new(vec![SelectOption::new("One", 1)], cx)
+                    .searchable(true, cx)
+                    .searchable(false, cx)
+            });
+            select.update(cx, |state, cx| {
+                state.open_menu(window, cx);
+                assert!(state.focus_handle.is_focused(window));
+                state.handle_key_down(&crate::text_editing::event("space"), window, cx);
+                assert_eq!(state.selected_value(), Some(&1));
+                assert!(!state.is_open());
+            });
+        });
+    }
+
+    #[gpui::test]
+    async fn search_highlights_only_enabled_matches(cx: &mut gpui::TestAppContext) {
+        let (_, cx) = cx.add_window_view(|_, cx| TextInput::new("", cx));
+        cx.update(|window, cx| {
+            let select = cx.new(|cx| {
+                SelectState::new(
+                    vec![
+                        SelectOption::new("Apple", 1).disabled(true),
+                        SelectOption::new("Apricot", 2),
+                    ],
+                    cx,
+                )
+                .searchable(true, cx)
+            });
+            select.update(cx, |s, cx| s.open_menu(window, cx));
+            let input = select.read(cx).search_input.clone().unwrap();
+            input.update(cx, |i, cx| i.replace_text_in_range(None, "ap", window, cx));
+            assert_eq!(select.read(cx).highlighted_index, Some(1));
+            input.update(cx, |i, cx| i.replace_text_in_range(None, "p", window, cx));
+            assert_eq!(select.read(cx).highlighted_index, None);
+            select.update(cx, |s, cx| {
+                s.handle_key_down(&crate::text_editing::event("enter"), window, cx);
+                assert!(s.is_open());
+                assert_eq!(s.selected_value(), None);
+            });
+        });
+    }
+
+    #[gpui::test]
+    async fn option_refresh_cannot_select_a_hidden_value(cx: &mut gpui::TestAppContext) {
+        let (_, cx) = cx.add_window_view(|_, cx| TextInput::new("", cx));
+        cx.update(|window, cx| {
+            let select = cx.new(|cx| {
+                SelectState::new(vec![SelectOption::new("Apple", 1)], cx).searchable(true, cx)
+            });
+            select.update(cx, |s, cx| s.open_menu(window, cx));
+            let input = select.read(cx).search_input.clone().unwrap();
+            input.update(cx, |i, cx| i.replace_text_in_range(None, "a", window, cx));
+            select.update(cx, |s, cx| {
+                s.set_options(
+                    vec![SelectOption::new("Berry", 2), SelectOption::new("Apple", 1)],
+                    cx,
+                );
+                assert_eq!(s.filtered_indices(), vec![1]);
+                assert_eq!(s.highlighted_index, Some(1));
+                s.set_options(
+                    vec![
+                        SelectOption::new("Berry", 2),
+                        SelectOption::new("Apricot", 3),
+                        SelectOption::new("Apple", 1),
+                    ],
+                    cx,
+                );
+                assert_eq!(s.filtered_indices(), vec![1, 2]);
+                s.handle_key_down(&crate::text_editing::event("enter"), window, cx);
+                assert_eq!(s.selected_value(), Some(&1));
+            });
+        });
     }
 }

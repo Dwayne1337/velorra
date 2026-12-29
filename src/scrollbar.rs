@@ -134,6 +134,9 @@ pub fn vertical_scrollbar<V: 'static>(
                                 return;
                             }
                             let (top, thumb, travel) = vertical_geometry(bounds, &scroll);
+                            if travel == 0.0 {
+                                return;
+                            }
                             let y = f32::from(event.position.y - bounds.top());
                             let grab = if y >= top && y <= top + thumb {
                                 y - top
@@ -185,6 +188,9 @@ pub fn vertical_scrollbar<V: 'static>(
                                 return;
                             };
                             let (_, _, travel) = vertical_geometry(bounds, &scroll);
+                            if travel == 0.0 {
+                                return;
+                            }
                             let fraction = ((f32::from(event.position.y - bounds.top()) - grab)
                                 / travel.max(1.0))
                             .clamp(0.0, 1.0);
@@ -264,6 +270,9 @@ pub fn horizontal_scrollbar<V: 'static>(
                                 return;
                             }
                             let (left, thumb, travel) = horizontal_geometry(bounds, &scroll);
+                            if travel == 0.0 {
+                                return;
+                            }
                             let x = f32::from(event.position.x - bounds.left());
                             let grab = if x >= left && x <= left + thumb {
                                 x - left
@@ -315,6 +324,9 @@ pub fn horizontal_scrollbar<V: 'static>(
                                 return;
                             };
                             let (_, _, travel) = horizontal_geometry(bounds, &scroll);
+                            if travel == 0.0 {
+                                return;
+                            }
                             let fraction = ((f32::from(event.position.x - bounds.left()) - grab)
                                 / travel.max(1.0))
                             .clamp(0.0, 1.0);
@@ -328,4 +340,76 @@ pub fn horizontal_scrollbar<V: 'static>(
             .size_full(),
         )
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{Render, TestAppContext, Window};
+
+    #[derive(Default)]
+    struct Viewport {
+        scroll: ScrollHandle,
+        vertical: ScrollbarState,
+        horizontal: ScrollbarState,
+    }
+
+    impl Render for Viewport {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let p = Palette::dark();
+            div()
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .flex()
+                        .h(px(40.0))
+                        .child(
+                            div()
+                                .id("viewport")
+                                .size(px(40.0))
+                                .overflow_scroll()
+                                .track_scroll(&self.scroll)
+                                .child(div().size(px(200.0))),
+                        )
+                        .child(vertical_scrollbar("vertical", &self.scroll, &self.vertical, p, cx)),
+                )
+                .child(div().w(px(40.0)).child(horizontal_scrollbar(
+                    "horizontal", &self.scroll, &self.horizontal, p, cx,
+                )))
+        }
+    }
+
+    #[gpui::test]
+    async fn full_length_thumbs_do_not_reset_the_scroll_position(cx: &mut TestAppContext) {
+        let (host, cx) = cx.add_window_view(|_, _| Viewport::default());
+        cx.run_until_parked();
+        let scroll = host.read_with(cx, |host, _| host.scroll.clone());
+        assert_eq!(scroll.max_offset(), point(px(160.0), px(160.0)));
+        let initial = point(px(-30.0), px(-60.0));
+        scroll.set_offset(initial);
+        for position in [point(px(47.0), px(20.0)), point(px(20.0), px(47.0))] {
+            cx.simulate_mouse_down(position, MouseButton::Left, Default::default());
+            cx.simulate_mouse_up(position, MouseButton::Left, Default::default());
+            cx.run_until_parked();
+        }
+        assert_eq!(scroll.offset(), initial);
+    }
+
+    #[gpui::test]
+    async fn horizontal_steps_ignore_invalid_strides(cx: &mut TestAppContext) {
+        use crate::scroll_horizontal_by;
+
+        let (host, cx) = cx.add_window_view(|_, _| Viewport::default());
+        cx.run_until_parked();
+        let scroll = host.read_with(cx, |host, _| host.scroll.clone());
+        scroll_horizontal_by(&scroll, 1.0, 15.0);
+        assert_eq!(scroll.offset().x, px(-30.0));
+        for stride in [0.0, -1.0, f32::NAN, f32::INFINITY] {
+            scroll_horizontal_by(&scroll, 1.0, stride);
+            assert_eq!(scroll.offset().x, px(-30.0), "stride {stride}");
+        }
+        scroll_horizontal_by(&scroll, -1.0, 100.0);
+        assert_eq!(scroll.offset().x, px(0.0));
+    }
 }

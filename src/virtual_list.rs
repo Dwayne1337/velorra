@@ -6,7 +6,6 @@ use gpui::{
 };
 
 /// Virtualized fixed-height vertical list wrapper around GPUI's `uniform_list`.
-/// Only renders visible rows in the viewport, keeping 10k+ item lists fast at 120 FPS.
 pub fn virtual_list<V, R, F>(
     id: impl Into<ElementId>,
     item_count: usize,

@@ -309,8 +309,9 @@ pub fn observe_system_theme(
 
 /// Parse a 6-digit hex color string (with or without leading `#`) into a GPUI `Rgba`.
 pub fn parse_hex_color(hex: &str) -> Option<Rgba> {
-    let cleaned = hex.trim().trim_start_matches('#');
-    if cleaned.len() != 6 {
+    let hex = hex.trim();
+    let cleaned = hex.strip_prefix('#').unwrap_or(hex);
+    if cleaned.len() != 6 || !cleaned.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
     }
     let val = u32::from_str_radix(cleaned, 16).ok()?;
@@ -327,6 +328,9 @@ mod tests {
         assert_eq!(parse_hex_color("  6366f1 "), Some(rgb(0x6366F1)));
         assert_eq!(parse_hex_color("#FFF"), None);
         assert_eq!(parse_hex_color("nothex"), None);
+        assert_eq!(parse_hex_color("##123456"), None);
+        assert_eq!(parse_hex_color("+12345"), None);
+        assert_eq!(parse_hex_color("#+12345"), None);
     }
 
     #[test]

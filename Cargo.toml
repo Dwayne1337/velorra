@@ -7,6 +7,10 @@ description = "Reusable Rust + GPUI desktop UI toolkit (theme palette, widgets, 
 repository = "https://github.com/Dwayne1337/velorra"
 readme = "README.md"
 
+[[example]]
+name = "gallery"
+required-features = ["icons"]
+
 [features]
 default = ["icons", "macos-window"]
 icons = []

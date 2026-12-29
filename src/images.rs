@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::io::Cursor;
+use std::ops::Deref;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
@@ -132,23 +133,23 @@ struct CacheState {
 
 /// A loader owns its claim even before its future is first polled. Cancelling
 /// that future must release the claim, just like normal completion does.
-struct InFlightClaim<'a> {
-    state: &'a Mutex<CacheState>,
-    changes: &'a tokio::sync::watch::Sender<()>,
+struct InFlightClaim<C: Deref<Target = ImageCache>> {
+    cache: C,
     key: String,
 }
 
-impl Drop for InFlightClaim<'_> {
+impl<C: Deref<Target = ImageCache>> Drop for InFlightClaim<C> {
     fn drop(&mut self) {
         // Cleanup must not panic during unwinding if another caller poisoned the lock.
-        self.state
+        self.cache
+            .inner
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .in_flight
             .remove(&self.key);
         // Publish after releasing the claim, including cancellation. A visible
         // image may be waiting on a prefetch, another window or a free slot.
-        self.changes.send_replace(());
+        self.cache.changes.send_replace(());
     }
 }
 
@@ -305,22 +306,30 @@ impl ImageCache {
         &self,
         request: ImageRequest,
     ) -> impl Future<Output = ()> + Send + '_ {
+        Self::load_claimed(self, request)
+    }
+
+    // Manual callers borrow the cache. Spawned loads own an Arc so the guard
+    // can travel with the task even if the runtime drops it before first poll.
+    fn load_claimed<C: Deref<Target = Self> + Send>(
+        cache: C,
+        request: ImageRequest,
+    ) -> impl Future<Output = ()> + Send {
         let key = request.key();
         let claim = InFlightClaim {
-            state: &self.inner,
-            changes: &self.changes,
+            cache,
             key: key.clone(),
         };
         async move {
-            let _claim = claim;
-            let decoded = self
+            let cache: &ImageCache = &claim.cache;
+            let decoded = cache
                 .fetch_and_decode(&request.url, request.max_dimension)
                 .await;
             // Remember oversized decodes as misses instead of repeatedly decoding an
             // image that cannot fit a caller's small configured budget.
             let decoded = decoded.filter(|image| {
-                !self.byte_weighted
-                    || self.entries.policy().max_capacity().is_none_or(|budget| {
+                !cache.byte_weighted
+                    || cache.entries.policy().max_capacity().is_none_or(|budget| {
                         let pixels: usize = (0..image.frame_count())
                             .map(|frame| image.as_bytes(frame).map_or(0, |bytes| bytes.len()))
                             .sum();
@@ -328,14 +337,14 @@ impl ImageCache {
                     })
             });
             if decoded.is_some() {
-                self.failures.invalidate(&key);
-                self.entries.insert(key, decoded);
+                cache.failures.invalidate(&key);
+                cache.entries.insert(key, decoded);
             } else {
-                self.failures.insert(key, ());
+                cache.failures.insert(key, ());
             }
             // Run eviction on the loader, never GPU work or cache maintenance on the UI thread.
-            self.entries.run_pending_tasks();
-            self.inner.lock().unwrap().completed_loads += 1;
+            cache.entries.run_pending_tasks();
+            cache.inner.lock().unwrap().completed_loads += 1;
         }
     }
 
@@ -374,18 +383,20 @@ impl ImageCache {
             // Subscribe before checking/claiming so a fast completion cannot
             // fall between observing a miss and registering for its wakeup.
             let mut changes = cache.changes.subscribe();
-            let request = match cache.get_or_claim_sized(&url, max_dimension) {
+            match cache.get_or_claim_sized(&url, max_dimension) {
                 Ok(Some(image)) => return Some(Ok(image)),
-                Ok(None) => None,
-                Err(request) => Some(request),
-            };
-            if let Some(request) = request {
-                let loader = cache.clone();
-                // Loading belongs to the shared cache, not the first window
-                // that happens to request it. Every waiting window observes it.
-                runtime.spawn(async move {
-                    loader.fetch_and_store_sized(request).await;
-                });
+                Ok(None) => {}
+                Err(request) => {
+                    let mut task = runtime.spawn(Self::load_claimed(cache.clone(), request));
+                    // A shut-down runtime drops the future synchronously. Don't
+                    // turn its cancellation into an immediate redraw loop.
+                    if task.is_finished() {
+                        let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+                        if let std::task::Poll::Ready(Err(_)) = Pin::new(&mut task).poll(&mut context) {
+                            return None;
+                        }
+                    }
+                }
             }
             let key = (
                 window.window_handle().window_id(),
@@ -568,41 +579,12 @@ impl ImageCache {
     ) -> impl Future<Output = ()> + Send + 'a {
         let key = format!("avatar:{identity}");
         let claim = InFlightClaim {
-            state: &self.inner,
-            changes: &self.changes,
+            cache: self,
             key: key.clone(),
         };
         async move {
             let _claim = claim;
-            let fresh = async {
-                let download = self.downloads.acquire().await.ok()?;
-                let response = self
-                    .http
-                    .get(url)
-                    .send()
-                    .await
-                    .ok()?
-                    .error_for_status()
-                    .ok()?;
-                // Share the bounded input with the decode job instead of
-                // cloning its encoded bytes into another allocation.
-                let bytes =
-                    Arc::new(read_response_limited(response, MAX_ENCODED_IMAGE_BYTES).await?);
-                drop(download);
-                let decode_bytes = bytes.clone();
-                let decoded = self
-                    .run_decode(move || decode_to_bgra_render_image(&decode_bytes))
-                    .await
-                    .flatten()?;
-                let target = self.disk_path(&key);
-                let temporary = target.with_extension("pending");
-                if tokio::fs::write(&temporary, bytes.as_ref()).await.is_ok() {
-                    let _ = tokio::fs::rename(temporary, target).await;
-                }
-                Some(decoded)
-            }
-            .await;
-            if let Some(image) = fresh {
+            if let Some(image) = self.download_image(url, 1280, &self.disk_path(&key)).await {
                 self.entries.insert(key, Some(image));
                 self.entries.run_pending_tasks();
             }
@@ -770,43 +752,47 @@ mod avatar_tests {
 
     #[tokio::test]
     async fn response_limits_check_declared_and_streamed_body_sizes() {
-        async fn response(wire: &'static [u8]) -> reqwest::Response {
+        async fn response(wire: &'static [u8]) -> (reqwest::Response, tokio::net::TcpStream) {
             let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
             let address = listener.local_addr().unwrap();
             let server = tokio::spawn(async move {
                 let (mut socket, _) = listener.accept().await.unwrap();
                 let mut request = [0; 4096];
                 assert!(socket.read(&mut request).await.unwrap() > 0);
-                // A client may close immediately after rejecting the header.
-                let _ = socket.write_all(wire).await;
+                socket.write_all(wire).await.unwrap();
+                socket
             });
             let response = reqwest::Client::new()
                 .get(format!("http://{address}/image"))
                 .send()
                 .await
                 .unwrap();
-            server.await.unwrap();
-            response
+            (response, server.await.unwrap())
         }
 
-        let declared =
+        // Hold the connection open. EOF would also reject a truncated body,
+        // masking a missing Content-Length check.
+        let (declared, _socket) =
             response(b"HTTP/1.1 200 OK\r\nContent-Length: 33\r\nConnection: close\r\n\r\nx").await;
-        assert!(read_response_limited(declared, 32).await.is_none());
+        let rejected = tokio::time::timeout(Duration::from_secs(1), read_response_limited(declared, 32))
+            .await
+            .expect("reject oversized headers before waiting for the body");
+        assert!(rejected.is_none());
 
         let chunked = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n4\r\nabcd\r\n4\r\nefgh\r\n0\r\n\r\n";
         assert!(
-            read_response_limited(response(chunked).await, 7)
+            read_response_limited(response(chunked).await.0, 7)
                 .await
                 .is_none()
         );
         assert_eq!(
-            read_response_limited(response(chunked).await, 8)
+            read_response_limited(response(chunked).await.0, 8)
                 .await
                 .unwrap(),
             b"abcdefgh"
         );
 
-        let without_length =
+        let (without_length, _) =
             response(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\nabcdefgh").await;
         assert!(read_response_limited(without_length, 7).await.is_none());
     }
@@ -1374,6 +1360,30 @@ mod visible_frame_tests {
     }
 
     #[gpui::test]
+    async fn unpolled_lazy_load_releases_its_claim_on_shutdown(cx: &mut TestAppContext) {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let directory =
+            std::env::temp_dir().join(format!("velorra-unpolled-{}", std::process::id()));
+        let cache = ImageCache::new(directory.clone());
+        let images = cache.clone();
+        let handle = runtime.handle().clone();
+        let (_host, cx) = cx.add_window_view(move |_, _| WaitingImageHost {
+            images,
+            runtime: handle,
+        });
+        cx.run_until_parked();
+        let key = "image:128:prefetched-poster";
+        assert!(cache.inner.lock().unwrap().in_flight.contains(key));
+        drop(runtime);
+        cx.run_until_parked();
+        assert!(!cache.inner.lock().unwrap().in_flight.contains(key));
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[gpui::test]
     async fn externally_started_artwork_repaints_an_idle_window(cx: &mut TestAppContext) {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -1536,10 +1546,11 @@ mod visible_frame_tests {
             .insert("image:128:poster".into(), Some(image.clone()));
         images.entries.run_pending_tasks();
         let cache = images.clone();
+        let handle = runtime.handle().clone();
         let (host, cx) = cx.add_window_view(move |_, _| ImageFrameHost {
             images,
             top: 0.0,
-            runtime: runtime.handle().clone(),
+            runtime: handle,
         });
         cx.run_until_parked();
         assert!(

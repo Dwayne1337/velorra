@@ -26,27 +26,20 @@ pub fn popover_above(target: gpui::Bounds<gpui::Pixels>) -> gpui::Anchored {
 
 /// Full-window translucent backdrop that centers a modal dialog and absorbs scroll events.
 pub fn modal_backdrop(body: AnyElement) -> AnyElement {
-    div()
-        .id("modal-backdrop")
-        .absolute()
-        .inset_0()
-        .bg(rgba(0x00000099))
-        .occlude()
-        .on_scroll(|_, _, cx| cx.stop_propagation())
-        .flex()
-        .items_center()
-        .justify_center()
-        .child(body)
-        .into_any_element()
+    modal_backdrop_with_color(body, rgba(0x00000099))
 }
 
 /// Theme-aware variant of [`modal_backdrop`] using [`Palette::backdrop`].
 pub fn modal_backdrop_styled(body: AnyElement, p: Palette) -> AnyElement {
+    modal_backdrop_with_color(body, p.backdrop())
+}
+
+fn modal_backdrop_with_color(body: AnyElement, color: gpui::Rgba) -> AnyElement {
     div()
         .id("modal-backdrop")
         .absolute()
         .inset_0()
-        .bg(p.backdrop())
+        .bg(color)
         .occlude()
         .on_scroll(|_, _, cx| cx.stop_propagation())
         .flex()
@@ -79,13 +72,7 @@ pub fn modal_shell<V: 'static>(
                 .flex()
                 .items_center()
                 .justify_between()
-                .child(
-                    div()
-                        .text_size(px(17.0))
-                        .font_weight(gpui::FontWeight::BOLD)
-                        .text_color(p.text)
-                        .child(title.into()),
-                )
+                .child(section_heading(title, p))
                 .child(icon_only_button(
                     "modal-close-x",
                     "icons/x.svg",
@@ -216,7 +203,6 @@ pub fn select_menu<V: 'static, T: Clone + 'static>(
                 .on_click(cx.listener(move |this, _, window, cx| on_toggle(this, window, cx))),
         )
         .when(expanded, |el| {
-            let selected_label = selected_label.clone();
             el.child(
                 gpui::deferred(
                     gpui::anchored()

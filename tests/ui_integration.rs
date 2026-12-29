@@ -9,10 +9,10 @@ use gpui::{
     UniformListScrollHandle, Window, div, prelude::*, px,
 };
 use velorra::{
-    Badge, Button, Checkbox, ConfirmDialog, DialogSpec, EmptyState, Icon, IconName, Kbd, Palette,
+    Badge, Button, Checkbox, ConfirmDialog, DialogSpec, EmptyState, Icon, Kbd, Palette,
     ProgressBar, RadioGroup, RadioOption, Root, Select, SelectOption, SelectState, Sheet,
     SheetSide, Sidebar, SidebarItem, SidebarSection, Skeleton, Slider, Spinner, Switch, TabItem,
-    Tabs, TextInput, ThemeMode, Toast, ToastKind, active_palette, set_palette, virtual_list,
+    Tabs, TextInput, ThemeMode, Toast, active_palette, set_palette, virtual_list,
 };
 
 struct InputHost {
@@ -111,12 +111,10 @@ async fn text_input_typing_selection_clipboard_word_nav_and_undo(cx: &mut TestAp
     });
     assert_eq!(input.read_with(cx, |i, _| i.text().to_string()), "worldä");
 
-    // Submit triggers callback
     cx.simulate_keystrokes("enter");
     let subs = host.read_with(cx, |h, _| h.submitted.borrow().clone());
     assert_eq!(subs, vec!["worldä".to_string()]);
 
-    // Clear resets text
     cx.update(|window, cx| {
         input.update(cx, |inp, cx| inp.clear(window, cx));
     });
@@ -191,12 +189,7 @@ async fn select_state_keyboard_navigation_and_search_filter(cx: &mut TestAppCont
     cx.run_until_parked();
     assert!(select.read_with(cx, |s, _| s.is_open()));
 
-    cx.update(|window, cx| {
-        select.update(cx, |s, cx| {
-            s.move_highlight(1, cx); // skips Banana (disabled) -> Cherry (index 2)
-            s.select_index(2, window, cx);
-        });
-    });
+    cx.simulate_keystrokes("down enter");
     assert!(!select.read_with(cx, |s, _| s.is_open()));
     assert_eq!(
         select.read_with(cx, |s, _| s.selected_value().copied()),
@@ -235,7 +228,7 @@ impl Render for DemoChild {
                             .title("MAIN")
                             .child(
                                 SidebarItem::new("sb-home", "Home")
-                                    .icon(IconName::Home)
+                                    .icon("icons/home.svg")
                                     .active(true)
                                     .badge("4"),
                             ),
@@ -252,7 +245,7 @@ impl Render for DemoChild {
                         Tabs::new("demo-tabs", self.tab)
                             .segmented()
                             .items([
-                                TabItem::new("general", "General").icon(IconName::Sliders),
+                                TabItem::new("general", "General").icon("icons/sliders.svg"),
                                 TabItem::new("media", "Media").badge("12"),
                             ]),
                     )
@@ -261,14 +254,14 @@ impl Render for DemoChild {
                             .flex()
                             .items_center()
                             .gap(px(8.0))
-                            .child(Button::new("btn-p").primary().label("Primary").icon(IconName::Check))
+                            .child(Button::new("btn-p").primary().label("Primary").icon("icons/check.svg"))
                             .child(Button::new("btn-s").secondary().label("Secondary").small())
                             .child(Button::new("btn-d").danger().label("Delete").disabled(true))
                             .child(Button::new("btn-l").outline().label("Loading").loading(true))
                             .child(Badge::new("Beta").primary())
                             .child(Kbd::new("⌘K"))
                             .child(Spinner::new())
-                            .child(Icon::new(IconName::Sparkles).color(p.accent)),
+                            .child(Icon::new("icons/sparkles.svg").color(p.accent)),
                     )
                     .child(Switch::new("sw").checked(self.switch_on).label("Enable"))
                     .child(Checkbox::new("cb").checked(self.checked).label("Accept"))
@@ -288,7 +281,7 @@ impl Render for DemoChild {
                     )
                     .child(ProgressBar::new(0.65).label("Sync"))
                     .child(Skeleton::new(16.0).width(140.0))
-                    .child(EmptyState::new("Nothing here").icon(IconName::Search))
+                    .child(EmptyState::new("Nothing here").icon("icons/search.svg"))
                     .child(div().h(px(80.0)).child(virtual_list(
                         "vlist",
                         100,
@@ -324,7 +317,6 @@ async fn root_overlay_host_toasts_dialogs_sheets_and_escape(cx: &mut TestAppCont
 
     cx.run_until_parked();
 
-    // Push toast and confirm it registers
     let toast_id = cx.update(|_window, cx| {
         Root::push_toast(
             Toast::success("Saved changes").duration(Duration::from_secs(10)),
@@ -335,7 +327,6 @@ async fn root_overlay_host_toasts_dialogs_sheets_and_escape(cx: &mut TestAppCont
     assert_eq!(root.read_with(cx, |r, _| r.toast_count()), 1);
     cx.run_until_parked();
 
-    // Dismiss toast by id
     cx.update(|_window, cx| {
         Root::dismiss_toast(toast_id.unwrap(), cx);
     });
@@ -359,7 +350,6 @@ async fn root_overlay_host_toasts_dialogs_sheets_and_escape(cx: &mut TestAppCont
     assert_eq!(root.read_with(cx, |r, _| r.dialog_count()), 0);
     assert!(!confirmed.get());
 
-    // Open generic dialog + sheet and close via static helpers
     cx.update(|_window, cx| {
         Root::open_dialog(
             DialogSpec::new("Info", |_, _| div().child("Hello").into_any_element()),
@@ -397,7 +387,6 @@ async fn root_overlay_host_toasts_dialogs_sheets_and_escape(cx: &mut TestAppCont
         set_palette(cx, Palette::light());
     });
     cx.run_until_parked();
-    assert_eq!(ToastKind::Error, ToastKind::Error);
 }
 
 #[gpui::test]
@@ -449,7 +438,6 @@ async fn text_input_drag_continues_outside_bounds_and_stops_on_release(cx: &mut 
     cx.simulate_mouse_up(point(px(500.0), px(100.0)), MouseButton::Left, Modifiers::default());
     cx.simulate_mouse_move(start, Some(MouseButton::Left), Modifiers::default());
     assert_eq!(input.read_with(cx, |input, _| input.selected_text().to_owned()), "hello world");
-    // Reverse direction, then shift-click to extend the selection.
     cx.simulate_mouse_down(point(px(200.0), px(34.0)), MouseButton::Left, Modifiers::default());
     cx.simulate_mouse_move(point(px(0.0), px(100.0)), Some(MouseButton::Left), Modifiers::default());
     cx.simulate_mouse_up(point(px(0.0), px(100.0)), MouseButton::Left, Modifiers::default());

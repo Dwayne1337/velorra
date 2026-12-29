@@ -719,12 +719,6 @@ impl Render for Root {
                                     "icons/alert-circle.svg",
                                 ),
                             };
-                            let icon_col = match toast.kind {
-                                ToastKind::Info => p.accent,
-                                ToastKind::Success => p.success,
-                                ToastKind::Warning => p.warning,
-                                ToastKind::Error => p.danger,
-                            };
                             let id = toast.id;
                             div()
                                 .id(SharedString::from(format!("velorra-toast-{id}")))
@@ -742,7 +736,7 @@ impl Render for Root {
                                 .gap(px(9.0))
                                 .text_size(px(13.0))
                                 .text_color(fg)
-                                .child(Icon::from_path(icon).size(15.0).color(icon_col))
+                                .child(Icon::from_path(icon).size(15.0).color(border))
                                 .child(toast.message)
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.remove_toast(id, cx);

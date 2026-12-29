@@ -71,12 +71,12 @@ impl FloatingPanelBounds {
         width: f32,
         layout: FloatingPanelLayout,
     ) -> Self {
-        let layout = layout.normalized();
+        // Clamp the far corner against the fitted size, including any shrink.
         Self {
-            x: viewport_width - width - layout.margin,
-            y: viewport_height - width / layout.aspect_ratio - layout.margin,
+            x: viewport_width,
+            y: viewport_height,
             width,
-            layout,
+            layout: layout.normalized(),
         }
         .constrained(viewport_width, viewport_height)
     }
@@ -244,6 +244,16 @@ mod tests {
                 1360.0,
                 860.0,
             );
+        }
+    }
+
+    #[test]
+    fn initial_dock_uses_the_fitted_panel_size() {
+        for (w, h) in [(800.0, 600.0), (1200.0, 400.0)] {
+            let panel = FloatingPanelBounds::new(w, h, 900.0, LAYOUT);
+            within(panel, w, h);
+            assert!((panel.x + panel.width - (w - MARGIN)).abs() < 0.001);
+            assert!((panel.y + panel.height() - (h - MARGIN)).abs() < 0.001);
         }
     }
 

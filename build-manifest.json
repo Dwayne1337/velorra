@@ -2,7 +2,8 @@
   "schema": 1,
   "project": "velorra",
   "platforms": [
-    "macos"
+    "macos",
+    "linux"
   ],
   "groups": [],
   "signing": "No signing required for these checks.",
@@ -12,11 +13,32 @@
       "platform": "macos",
       "level": "compile",
       "toolchains": {
-        "xcode": "26",
+        "xcode": "27.2",
         "rust": "1.100.1"
       },
       "setup": "rustc -V",
       "command": "cargo build --locked"
+    },
+    {
+      "name": "test-macos",
+      "platform": "macos",
+      "level": "runtime",
+      "toolchains": {
+        "rust": "1.100.1",
+        "xcode": "27.2"
+      },
+      "setup": "rustup component add clippy && python3 --version && xcrun --show-sdk-version && swiftc -parse-as-library -typecheck tools/capture.swift",
+      "command": "python3 -m unittest discover -s tests -p 'test_*.py' && cargo test --all-features --locked && cargo clippy --all-targets --all-features --locked -- -D warnings && cargo check --all-targets --no-default-features --locked && cargo check --example resize_probe --no-default-features --features debug-bridge,image-cache --locked && cargo check --example resize_probe --no-default-features --features debug-bridge,macos-window --locked"
+    },
+    {
+      "name": "test-linux",
+      "platform": "linux",
+      "level": "runtime",
+      "toolchains": {
+        "rust": "1.100.1"
+      },
+      "setup": "rustup component add clippy && python3 --version && sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends pkg-config clang libclang-dev libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libxcb-shape0-dev libxcb-xfixes0-dev libwayland-dev libfontconfig1-dev libssl-dev && pkg-config --modversion xkbcommon xcb wayland-client fontconfig openssl",
+      "command": "python3 -m unittest discover -s tests -p 'test_*.py' && cargo test --all-features --locked && cargo clippy --all-targets --all-features --locked -- -D warnings && cargo check --all-targets --no-default-features --locked"
     }
   ]
 }

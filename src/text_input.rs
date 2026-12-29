@@ -263,10 +263,7 @@ impl TextInput {
     }
 
     fn sync_cursor(&mut self) {
-        let len = self.value.len();
-        let start = self.floor_char_boundary(self.selected_range.start.min(len));
-        let end = self.floor_char_boundary(self.selected_range.end.min(len));
-        self.selected_range = start.min(end)..start.max(end);
+        self.selected_range = self.clamped_range(self.selected_range.clone());
         self.cursor = self.cursor_offset();
     }
 
@@ -334,18 +331,13 @@ impl TextInput {
     }
 
     fn emit_change(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let val = self.value.clone();
-        if let Some(cb) = self.on_change.take() {
-            cb(&val, window, cx);
-            self.on_change = Some(cb);
+        if let Some(cb) = &self.on_change {
+            cb(&self.value, window, cx);
         }
     }
 
     fn prev_char_boundary(&self, offset: usize) -> usize {
         let offset = self.floor_char_boundary(offset);
-        if offset == 0 {
-            return 0;
-        }
         self.value[..offset]
             .char_indices()
             .next_back()
@@ -355,9 +347,6 @@ impl TextInput {
 
     fn next_char_boundary(&self, offset: usize) -> usize {
         let offset = self.floor_char_boundary(offset);
-        if offset >= self.value.len() {
-            return self.value.len();
-        }
         self.value[offset..]
             .char_indices()
             .nth(1)
@@ -538,9 +527,6 @@ impl TextInput {
     }
 
     fn display_offset_to_value(&self, display_offset: usize, display_text: &str) -> usize {
-        if !self.is_masked() {
-            return self.floor_char_boundary(display_offset);
-        }
         let mut clamped = display_offset.min(display_text.len());
         while clamped > 0 && !display_text.is_char_boundary(clamped) {
             clamped -= 1;
@@ -642,11 +628,8 @@ impl TextInput {
         if cmd {
             match ks.key.as_str() {
                 "a" => {
-                    self.selected_range = 0..self.value.len();
-                    self.selection_reversed = false;
-                    self.sync_cursor();
+                    self.select_all(cx);
                     cx.stop_propagation();
-                    cx.notify();
                     return;
                 }
                 "c" => {
@@ -734,10 +717,8 @@ impl TextInput {
 
         match ks.key.as_str() {
             "enter" => {
-                let val = self.value.clone();
-                if let Some(cb) = self.on_submit.take() {
-                    cb(&val, window, cx);
-                    self.on_submit = Some(cb);
+                if let Some(cb) = &self.on_submit {
+                    cb(&self.value, window, cx);
                 }
                 cx.stop_propagation();
             }
@@ -1187,65 +1168,35 @@ impl Element for TextInputElement {
             (SharedString::from(input.value.clone()), self.palette.text)
         };
 
-        let runs = if !is_empty {
-            if let Some(marked) = &input.marked_range {
-                let d_start = input.value_offset_to_display(marked.start, &display_text);
-                let d_end = input.value_offset_to_display(marked.end, &display_text);
-                let mut runs = Vec::new();
-                if d_start > 0 {
-                    runs.push(TextRun {
-                        len: d_start,
-                        font: style.font(),
-                        color: text_color.into(),
-                        background_color: None,
-                        underline: None,
-                        strikethrough: None,
-                    });
-                }
-                if d_end > d_start {
-                    runs.push(TextRun {
-                        len: d_end - d_start,
-                        font: style.font(),
-                        color: text_color.into(),
-                        background_color: None,
-                        underline: Some(UnderlineStyle {
-                            color: Some(self.palette.accent.into()),
-                            thickness: px(1.0),
-                            wavy: false,
-                        }),
-                        strikethrough: None,
-                    });
-                }
-                if d_end < display_text.len() {
-                    runs.push(TextRun {
-                        len: display_text.len() - d_end,
-                        font: style.font(),
-                        color: text_color.into(),
-                        background_color: None,
-                        underline: None,
-                        strikethrough: None,
-                    });
-                }
-                runs
-            } else {
-                vec![TextRun {
-                    len: display_text.len(),
-                    font: style.font(),
-                    color: text_color.into(),
-                    background_color: None,
-                    underline: None,
-                    strikethrough: None,
-                }]
+        let run = |len, underline| TextRun {
+            len,
+            font: style.font(),
+            color: text_color.into(),
+            background_color: None,
+            underline,
+            strikethrough: None,
+        };
+        let runs = if !is_empty && let Some(marked) = &input.marked_range {
+            let start = input.value_offset_to_display(marked.start, &display_text);
+            let end = input.value_offset_to_display(marked.end, &display_text);
+            let mut runs = Vec::new();
+            if start > 0 {
+                runs.push(run(start, None));
             }
+            if end > start {
+                let underline = UnderlineStyle {
+                    color: Some(self.palette.accent.into()),
+                    thickness: px(1.0),
+                    wavy: false,
+                };
+                runs.push(run(end - start, Some(underline)));
+            }
+            if end < display_text.len() {
+                runs.push(run(display_text.len() - end, None));
+            }
+            runs
         } else {
-            vec![TextRun {
-                len: display_text.len(),
-                font: style.font(),
-                color: text_color.into(),
-                background_color: None,
-                underline: None,
-                strikethrough: None,
-            }]
+            vec![run(display_text.len(), None)]
         };
 
         let line = if display_text.is_empty() {

@@ -4,7 +4,7 @@
 //! the next frame for two seconds, allowing ScreenCaptureKit to capture the
 //! intermediate compositor state that headless layout tests cannot exercise.
 
-#[cfg(all(target_os = "macos", feature = "debug-bridge", feature = "image-cache"))]
+#[cfg(all(target_os = "macos", feature = "debug-bridge", feature = "macos-window"))]
 mod probe {
     use gpui::{prelude::*, *};
     use objc2::{class, msg_send};
@@ -90,11 +90,11 @@ mod probe {
         });
     }
 }
-#[cfg(all(target_os = "macos", feature = "debug-bridge", feature = "image-cache"))]
+#[cfg(all(target_os = "macos", feature = "debug-bridge", feature = "macos-window"))]
 fn main() {
     probe::run();
 }
-#[cfg(not(all(target_os = "macos", feature = "debug-bridge", feature = "image-cache")))]
+#[cfg(not(all(target_os = "macos", feature = "debug-bridge", feature = "macos-window")))]
 fn main() {
-    eprintln!("Requires macOS, debug-bridge and image-cache");
+    eprintln!("Requires macOS, debug-bridge and macos-window");
 }

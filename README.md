@@ -22,7 +22,7 @@ gpui = { package = "gpui-pre", version = "=0.3.16" }
 gpui_platform = { package = "gpui-pre-platform", version = "=0.3.16", features = ["runtime_shaders", "font-kit", "x11", "wayland"] }
 ```
 
-Follow the [gallery’s startup code](examples/gallery.rs#L744) to open your first window.
+Follow the [gallery’s startup code](examples/gallery.rs#L734) to open your first window.
 
 1. Start with `gpui_platform::application().with_assets(velorra::KitAssets)` to load the bundled icons.
 2. Pass `velorra::window_options("My App")` to `cx.open_window`. Wrap your view in `velorra::Root::new(view, window, cx)` to host dialogs, sheets and toasts.

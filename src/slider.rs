@@ -108,8 +108,11 @@ impl RenderOnce for Slider {
         let min = self.min;
         let max = self.max;
         let step = self.step;
-        let span = (max - min).max(f64::EPSILON);
-        let fraction = ((self.value - min) / span).clamp(0.0, 1.0) as f32;
+        let fraction = if max > min {
+            ((self.value - min) / (max - min)).clamp(0.0, 1.0) as f32
+        } else {
+            0.0
+        };
         let disabled = self.disabled;
         let show_thumb = self.show_thumb;
         let track_h = self.track_height;
@@ -253,9 +256,6 @@ impl RenderOnce for Slider {
                                     dragging.set(false);
                                     return;
                                 }
-                                if !dragging.get() && !bounds.contains(&ev.position) {
-                                    return;
-                                }
                                 if dragging.get() {
                                     let next = value_for_x(ev.position.x);
                                     on_change(next, window, cx);
@@ -297,6 +297,44 @@ impl RenderOnce for Slider {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gpui::{Context, Render, TestAppContext};
+
+    struct RangeExamples;
+
+    impl Render for RangeExamples {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .w(px(200.0))
+                .flex()
+                .flex_col()
+                .child(Slider::new("regular", 1.0, 0.0, 1.0))
+                .child(Slider::new("small", 1e-18, 0.0, 1e-18))
+                .child(Slider::new("fixed", 1.0, 1.0, 1.0))
+        }
+    }
+
+    #[gpui::test]
+    async fn thumb_reaches_the_end_even_for_small_positive_ranges(cx: &mut TestAppContext) {
+        let (_host, cx) = cx.add_window_view(|_, _| RangeExamples);
+        cx.run_until_parked();
+        cx.update(|window, _| {
+            let scale = window.scale_factor();
+            let mut thumbs: Vec<_> = window
+                .painted_quads()
+                .into_iter()
+                .map(|quad| quad.bounds)
+                .filter(|bounds| {
+                    bounds.size.width.0 == 14.0 * scale && bounds.size.height.0 == 14.0 * scale
+                })
+                .collect();
+            thumbs.sort_by(|a, b| a.top().as_f32().total_cmp(&b.top().as_f32()));
+            thumbs.dedup();
+            assert_eq!(thumbs.len(), 3, "{thumbs:?}");
+            assert_eq!(thumbs[0].right().as_f32(), 200.0 * scale);
+            assert_eq!(thumbs[1].right(), thumbs[0].right());
+            assert_eq!(thumbs[2].left().as_f32(), 0.0);
+        });
+    }
 
     #[test]
     fn snaps_and_clamps_slider_values() {

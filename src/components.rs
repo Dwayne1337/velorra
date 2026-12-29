@@ -61,11 +61,7 @@ impl Icon {
     }
 
     pub fn from_path(path: impl Into<SharedString>) -> Self {
-        Self {
-            path: path.into(),
-            size_px: 15.0,
-            color: None,
-        }
+        Self::new(IconSource(path.into()))
     }
 
     pub fn size(mut self, size_px: f32) -> Self {
@@ -1384,7 +1380,11 @@ pub fn toggle_switch<V: 'static>(
 }
 
 /// Scroll a horizontal `ScrollHandle` by a viewport-aligned multiple of `stride` pixels.
+/// A nonpositive or nonfinite stride leaves the scroll position unchanged.
 pub fn scroll_horizontal_by(scroll: &ScrollHandle, direction: f32, stride: f32) {
+    if !stride.is_finite() || stride <= 0.0 {
+        return;
+    }
     let width = f32::from(scroll.bounds().size.width);
     let step = (width / stride).floor().max(1.0) * stride;
     let x = (f32::from(scroll.offset().x) - direction * step)

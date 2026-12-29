@@ -189,7 +189,7 @@ class Session:
 
 
 def cmd_launch(args: argparse.Namespace) -> int:
-    binary = Path(args.bin)
+    binary = Path(args.bin).absolute()
     if not binary.exists():
         sys.stderr.write(f"Binary not found: {binary}\n")
         return 1

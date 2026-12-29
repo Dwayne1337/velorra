@@ -587,7 +587,7 @@ impl GalleryApp {
                                                 .text_color(p.text)
                                                 .child(format!("Media Item #{:05}", i + 1)),
                                         )
-                                        .child(Badge::new("4K").neutral_or_primary(i % 3 == 0))
+                                        .child(Badge::new("4K").when(i % 3 == 0, Badge::primary))
                                 })
                                 .collect()
                         },
@@ -599,16 +599,6 @@ impl GalleryApp {
                     .description("Items you pin for offline viewing will appear here.")
                     .action(Button::new("empty-cta").primary().label("Browse Library")),
             )
-    }
-}
-
-trait BadgeExt {
-    fn neutral_or_primary(self, primary: bool) -> Self;
-}
-
-impl BadgeExt for Badge {
-    fn neutral_or_primary(self, primary: bool) -> Self {
-        if primary { self.primary() } else { self }
     }
 }
 
